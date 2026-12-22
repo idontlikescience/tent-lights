@@ -160,6 +160,31 @@ function termPos(tid) {
 // 電池正極是哪一個接點：沒有對調時正極在右邊（接點 1）
 const posTerm = p => p.flip ? 0 : 1;
 
+/* ---------- 兩顆電池頭尾碰在一起 ---------- */
+// 只看左端碰右端（電池不會疊在一起）；碰到就導通，和正負極怎麼擺無關
+function touching() {
+  const bats = parts.filter(p => p.type === 'bat'), out = [];
+  bats.forEach(p => bats.forEach(q => {
+    if (p === q) return;
+    const a = terminals(p)[1], b = terminals(q)[0];
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 2) out.push([p.id + ':1', q.id + ':0']);
+  }));
+  return out;
+}
+const isTouching = (a, b) => touching().some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+// 拖電池時，一端靠近另一顆電池的一端就吸過去；拉遠就分開
+function snapBattery(p) {
+  let best = null, bd = 40;
+  parts.forEach(q => {
+    if (q === p || q.type !== 'bat') return;
+    [q.x - 208, q.x + 208].forEach(x => {
+      const d = Math.hypot(x - p.x, q.y - p.y);
+      if (d < bd) { bd = d; best = {x, y: q.y}; }
+    });
+  });
+  if (best) { p.x = best.x; p.y = best.y; }
+}
+
 /* ---------- 電路計算（節點電壓法） ---------- */
 function solve() {
   const terms = [];
@@ -167,7 +192,9 @@ function solve() {
   const parent = {};
   terms.forEach(t => parent[t] = t);
   const find = t => parent[t] === t ? t : (parent[t] = find(parent[t]));
-  wires.forEach(w => { const a = find(w.a), b = find(w.b); if (a !== b) parent[a] = b; });
+  const join = (s, t) => { const a = find(s), b = find(t); if (a !== b) parent[a] = b; };
+  wires.forEach(w => join(w.a, w.b));
+  touching().forEach(([a, b]) => join(a, b));
   const idx = {}; let n = 0;
   terms.forEach(t => { const r = find(t); if (!(r in idx)) idx[r] = n++; });
   const node = t => idx[find(t)];
@@ -350,6 +377,7 @@ function render() {
   // 電線
   const wg = L('wires'); clear(wg);
   wires.forEach(w => {
+    if (isTouching(w.a, w.b)) return;   // 兩端已經碰在一起，電線先收起來；電池拉開就會再出現
     const {d} = wirePath(termPos(w.a), termPos(w.b));
     el('path', {d, fill: 'none', stroke: '#00000055', 'stroke-width': 11, 'stroke-linecap': 'round'}, wg);
     el('path', {d, fill: 'none', stroke: w.color, 'stroke-width': 7, 'stroke-linecap': 'round'}, wg);
@@ -368,9 +396,10 @@ function render() {
   });
   // 接點
   const tg = L('terms'); clear(tg);
+  const joined = drag && drag.kind === 'part' ? touching().flat() : [];
   parts.forEach(p => terminals(p).forEach((t, k) => {
     const tid = p.id + ':' + k;
-    const hot = drag && drag.kind === 'wire' && drag.hover === tid;
+    const hot = (drag && drag.kind === 'wire' && drag.hover === tid) || joined.includes(tid);
     el('circle', {cx: t.x, cy: t.y, r: hot ? 17 : 12, fill: '#fff', stroke: hot ? '#FFB71B' : '#33475b', 'stroke-width': hot ? 5 : 3}, tg);
     el('circle', {cx: t.x, cy: t.y, r: 36, fill: 'transparent', 'data-term': tid, style: 'cursor:crosshair'}, tg);
   }));
@@ -441,7 +470,7 @@ function svgPoint(e) {
 function nearestTerm(pt, exclude) {
   let best = null, bd = 50;
   parts.forEach(p => terminals(p).forEach((t, k) => {
-    const tid = p.id + ':' + k; if (tid === exclude) return;
+    const tid = p.id + ':' + k; if (tid === exclude || (exclude && isTouching(tid, exclude))) return;
     const d = Math.hypot(t.x - pt.x, t.y - pt.y);
     if (d < bd) { bd = d; best = tid; }
   }));
@@ -488,6 +517,7 @@ svg.addEventListener('pointermove', e => {
     drag.moved = true;
     drag.p.x = clamp(pt.x + drag.dx, 70, 1530);
     drag.p.y = clamp(pt.y + drag.dy, 285, 850);
+    if (drag.p.type === 'bat') snapBattery(drag.p);
     render();
   }
 });
