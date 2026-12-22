@@ -22,6 +22,13 @@
   button{font:inherit;font-size:16px;font-weight:700;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;
     background:#EEF4F8;color:var(--navy)}
   button:active{background:#dbe7ef}
+  #btnCopy{background:var(--navy);color:#fff;min-width:112px}
+  #btnCopy:active{background:#0a4a75}
+  #shot{position:fixed;inset:0;z-index:10;background:rgba(1,20,38,.82);display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;padding:20px}
+  #shot[hidden]{display:none}
+  #shot p{margin:0;color:#fff;font-size:19px;font-weight:700;text-align:center}
+  #shot img{max-width:100%;max-height:70vh;border-radius:10px;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
   .help{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:4px 20px 10px;list-style:none;background:#fff;border-bottom:1px solid #dde5ec}
   .help li{display:flex;align-items:center;gap:7px;background:#EEF4F8;border-radius:999px;padding:4px 13px 4px 4px;
     font-size:14px;color:#33475b;white-space:nowrap}
@@ -55,6 +62,7 @@
     <p class="task"><span class="tag">任務</span>門口、最裡面兩盞燈一起亮，每一盞都要比原本的燈亮</p>
   </div>
   <div class="btns">
+    <button id="btnCopy">複製圖片</button>
     <button id="btnWires">拆掉全部電線</button>
     <button id="btnReset">重來</button>
   </div>
@@ -65,6 +73,11 @@
   <li><i>3</i>點一下電池，正負極對調</li>
   <li><i>4</i>點兩下電線，就能拆掉</li>
 </ol>
+<div id="shot" hidden>
+  <p>長按圖片，就能拷貝或儲存（電腦請按右鍵）</p>
+  <img id="shotImg" alt="我接好的帳篷燈串">
+  <button id="shotClose">關閉</button>
+</div>
 <div id="stage">
   <svg id="svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet">
     <defs>
@@ -503,9 +516,48 @@ svg.addEventListener('pointercancel', endDrag);
 L('btnWires').onclick = () => { wires = []; selWire = null; hideToast(); render(); };
 L('btnReset').onclick = () => { initState(); hideToast(); render(); };
 
+/* ---------- 複製圖片：把目前的帳篷畫面轉成 PNG ---------- */
+function scenePng() {
+  const W = 2400, H = 1350;
+  const c = svg.cloneNode(true);
+  c.querySelector('#ui').remove();                       // 不把拆線的 ✕ 拍進去
+  c.setAttribute('width', W); c.setAttribute('height', H);
+  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
+  return new Promise((ok, fail) => {
+    const img = new Image();
+    img.onerror = () => fail(new Error('svg'));
+    img.onload = () => {
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      cv.getContext('2d').drawImage(img, 0, 0, W, H);
+      cv.toBlob(b => b ? ok(b) : fail(new Error('png')), 'image/png');
+    };
+    img.src = url;
+  });
+}
+let copyTimer, shotUrl;
+async function copyPicture() {
+  if (selWire) { selWire = null; render(); }
+  const btn = L('btnCopy'), png = scenePng();
+  try {
+    // iPad Safari 要在按下的當下就呼叫，所以直接把還沒做好的圖（Promise）交給剪貼簿
+    await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+    btn.textContent = '已複製 ✓';
+    clearTimeout(copyTimer); copyTimer = setTimeout(() => btn.textContent = '複製圖片', 2000);
+  } catch (_) {
+    // 瀏覽器不給複製時，改成把圖秀出來讓學生長按
+    try {
+      const b = await png;
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+      L('shotImg').src = shotUrl = URL.createObjectURL(b); L('shot').hidden = false;
+    } catch (_) { showToast('warn', '圖片沒有做成功，請再按一次「複製圖片」，或直接用平板截圖。'); }
+  }
+}
+L('btnCopy').onclick = copyPicture;
+L('shotClose').onclick = () => { L('shot').hidden = true; };
+
 initState(); drawBackground(); drawReference(); render();
 // 測試用
-window.__tent = {get parts() { return parts; }, get wires() { return wires; }, solve, level,
+window.__tent = {scenePng, get parts() { return parts; }, get wires() { return wires; }, solve, level,
   connect(a, b) { wires.push({id: 'w' + (++wireSeq), a, b, color: WIRE_COLORS[0]}); render(); },
   place(id, x, y) { const p = parts.find(p => p.id === id); p.x = x; p.y = y; render(); },
   flip(id) { const p = parts.find(p => p.id === id); p.flip = !p.flip; render(); }, reset() { initState(); render(); }};
